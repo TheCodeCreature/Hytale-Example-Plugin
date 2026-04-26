@@ -28,7 +28,10 @@
     ],
     "Tint": ["#44cc66"],
     "BlockParticleSetId": "Stone",
-    "BlockSoundSetId": "Stone"
+    "BlockSoundSetId": "Stone",
+    "PlacementSettings": {
+      "BlockPreviewVisibility": "Default"
+    }
   },
   "Interactions": {
     "Use": "PlaceBlock_Menu"
