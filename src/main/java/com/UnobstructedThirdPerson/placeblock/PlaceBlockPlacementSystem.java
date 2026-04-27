@@ -19,8 +19,19 @@ import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
+// ── New imports for resource consumption ──
+import com.hypixel.hytale.builtin.crafting.component.CraftingManager;
+import com.hypixel.hytale.server.core.asset.type.item.config.CraftingRecipe;
+import com.hypixel.hytale.server.core.entity.entities.Player;
+import com.hypixel.hytale.server.core.inventory.Inventory;
+import com.hypixel.hytale.server.core.inventory.MaterialQuantity;
+import com.hypixel.hytale.server.core.inventory.container.ItemContainer;
+import com.hypixel.hytale.server.core.inventory.transaction.ListTransaction;
+import com.hypixel.hytale.server.core.inventory.transaction.MaterialTransaction;
+
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.List;
 
 /**
  * ECS event system that handles {@link PlaceBlockEvent} for armed PlaceBlock
@@ -30,20 +41,24 @@ import javax.annotation.Nullable;
  * {@link com.UnobstructedThirdPerson.resourcecollection.PlacementCostScaler}
  * both subscribe to {@code PlaceBlockEvent}. They are mutually exclusive:
  * <ul>
- *   <li>This system handles events where the held item IS an armed PlaceBlock</li>
+ *   <li>This system handles events where the held item IS an armed PlaceBlock
+ *       (checked via {@link PlaceBlockMetadata#isPlaceBlock(ItemStack)})</li>
  *   <li>{@code PlacementCostScaler} handles events where the held item is a
- *       natural resource block</li>
+ *       natural resource block (checked via {@code NaturalResourceRegistry.isNaturalBlock(blockKey)})</li>
+ *   <li>Placeholder items have no blockKey in NaturalResourceRegistry — overlap is impossible</li>
  *   <li>Both early-exit for events that aren't theirs</li>
  * </ul>
  *
  * <p><strong>Contract #11 — Atomic Consumption:</strong> When handling an armed
  * PlaceBlock placement, this system:
  * <ol>
- *   <li>Looks up the armed recipe</li>
- *   <li>Scans available resources (inventory + nearby chests)</li>
- *   <li>Attempts atomic consumption via {@link ResourceScanner#consumeAtomically}</li>
- *   <li>If successful: allows the engine to place the recipe's output block</li>
- *   <li>If unsuccessful: cancels the {@code PlaceBlockEvent}</li>
+ *   <li>Looks up the armed recipe via {@link CraftingRecipe#getAssetMap()}</li>
+ *   <li>Gets material costs via {@link CraftingManager#getInputMaterials}
+ *       (already 12× scaled by BlueprintBenchRecipeMutator)</li>
+ *   <li>Checks affordability via {@link ItemContainer#canRemoveMaterials}</li>
+ *   <li>Consumes atomically via {@link ItemContainer#removeMaterials} (allOrNothing=true)</li>
+ *   <li>If successful: places the recipe's output block type in the world</li>
+ *   <li>If unsuccessful: cancels placement and sends feedback to the player</li>
  * </ol>
  *
  * <p><strong>Contract #14 — Indistinguishable Blocks:</strong> The placed block
@@ -101,6 +116,45 @@ public class PlaceBlockPlacementSystem extends EntityEventSystem<EntityStore, Pl
 
         int targetBlockId = BlockType.getAssetMap().getIndex(outputBlockTypeId);
 
+        // ──────────────────────────────────────────────────────────────
+        // Resource consumption: check affordability → consume atomically
+        // Materials are already 12× scaled by BlueprintBenchRecipeMutator.
+        // ──────────────────────────────────────────────────────────────
+
+        CraftingRecipe recipe = CraftingRecipe.getAssetMap().getAsset(recipeId);
+        if (recipe == null) {
+            log("WARNING: Recipe '" + recipeId + "' not found in asset map.");
+            return;
+        }
+
+        List<MaterialQuantity> materials = CraftingManager.getInputMaterials(recipe, 1);
+
+        Player player = archetypeChunk.getComponent(index, Player.getComponentType());
+        if (player == null) {
+            log("WARNING: Could not resolve Player component.");
+            return;
+        }
+
+        Inventory inventory = player.getInventory();
+        ItemContainer container = inventory.getCombinedBackpackStorageHotbar();
+
+        // ── Affordability check ──
+        if (!container.canRemoveMaterials(materials)) {
+            Ref<EntityStore> ref = archetypeChunk.getReferenceTo(index);
+            PlayerRef playerRef = store.getComponent(ref, PlayerRef.getComponentType());
+            if (playerRef != null) {
+                playerRef.sendMessage(Message.raw("§c[PlaceBlock] Not enough resources for " + outputBlockTypeId));
+            }
+            return;
+        }
+
+        // ── Atomic consumption ──
+        ListTransaction<MaterialTransaction> txn = container.removeMaterials(materials, true, true, true);
+        if (!txn.succeeded()) {
+            log("WARNING: removeMaterials failed after canRemoveMaterials passed for recipe '" + recipeId + "'");
+            return;
+        }
+
         // Get placement position and rotation from the event
         Vector3i pos = event.getTargetBlock();
         RotationTuple rotation = event.getRotation();
@@ -122,7 +176,8 @@ public class PlaceBlockPlacementSystem extends EntityEventSystem<EntityStore, Pl
             Ref<EntityStore> ref = archetypeChunk.getReferenceTo(index);
             PlayerRef playerRef = store.getComponent(ref, PlayerRef.getComponentType());
             if (playerRef != null) {
-                playerRef.sendMessage(Message.raw("§a[PlaceBlock] Placed " + outputBlockTypeId + " (recipe: " + recipeId + ")"));
+                playerRef.sendMessage(Message.raw("§a[PlaceBlock] Placed " + outputBlockTypeId
+                        + " (recipe: " + recipeId + ", cost: " + materials.size() + " material types)"));
             }
         } else {
             log("WARNING: setBlock returned false at " + pos.x + ", " + pos.y + ", " + pos.z);
