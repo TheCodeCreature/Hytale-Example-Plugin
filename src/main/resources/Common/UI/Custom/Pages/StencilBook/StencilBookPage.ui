@@ -10,7 +10,7 @@ $BG = "../../Styles/Backgrounds.ui";
 // ── Page Root ──
 
 Group {
-    Anchor: (Width: 1180, Height: 720);
+    Anchor: (Width: 1480, Height: 720);
     LayoutMode: Top;
 
     // Bench tabs above the container
@@ -40,7 +40,7 @@ Group {
     // Main container
     $C.@Container {
         @ContentPadding = (Left: 0, Right: 0, Top: 10, Bottom: 0);
-        Anchor: (Width: 1180, Height: 644);
+        Anchor: (Height: 644, Left: 0, Right: 0);
 
         #Title {
             Group {
@@ -187,7 +187,7 @@ Group {
         // RIGHT COLUMN — Recipe Details
         // ══════════════════════════════
         Group {
-            Anchor: (Width: 270);
+            Anchor: (Width: 310);
             LayoutMode: Top;
             Padding: (Left: 12);
 
@@ -201,7 +201,7 @@ Group {
 
             // ── Output Icon + Cost Grid ──
             Group {
-                Anchor: (Height: 175);
+                Anchor: (Height: 188);
                 LayoutMode: Left;
 
                 Group {
@@ -233,11 +233,18 @@ Group {
 
                 Group { Anchor: (Width: 4); }
 
-                // ── Ingredient cost grid (wrapping, full width) ──
-                Group #CostGrid {
-                    // Anchor: (Height: 128, Top: 0);
-                    LayoutMode: LeftCenterWrap;
+                // ── Ingredient cost grid viewport (scrolling) ──
+                Group {
+                    Anchor: (Top: 0, Bottom: 0);
                     FlexWeight: 1;
+                    LayoutMode: TopScrolling;
+                    ScrollbarStyle: $C.@DefaultScrollbarStyle;
+                    Padding: (Right: 2);
+
+                    Group #CostGrid {
+                        LayoutMode: Top;
+                        Anchor: (Top: 0, Left: 0, Right: 0);
+                    }
                 }
             }
 
